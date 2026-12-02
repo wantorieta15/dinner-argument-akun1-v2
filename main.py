@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The Dinner Table Argument Line -- Make Fun entry (Akun 1 v2).
 
-Reviser rewrite: the one-line entry below is unchanged, byte for byte.
-Only the program around it was restructured -- a small class carries the
-line, its gate checks and its fingerprint, and the runner publishes it,
+Fixer rewrite: the one-line entry below is unchanged, byte for byte.
+Only the program around it was restructured -- the line is now assembled
+from fragments by LineAssembler, carried by LineText, checked by a
+separate GateChecker, and written by a separate Publisher; the runner
 then reads the file back and re-checks the hash before reporting success.
 
 Output: <MAKEFUN_OUTPUT_DIR>/entry.txt, or /output/entry.txt by default.
@@ -16,49 +17,86 @@ import hashlib
 import os
 import sys
 
-LINE = "I salt my food before tasting it because trusting the cook is a gamble and I have never once won that bet."
+FRAGMENTS = (
+    "I salt my food before tasting it ",
+    "because trusting the cook is a gamble ",
+    "and I have never once won that bet.",
+)
 
 FINGERPRINT = "5d25e64efca5434666dd15a45a17e7f4ca2e0a189bda92acf35d35b3601a0ca5"
 CHAR_COUNT = 106
 WORD_COUNT = 22
 
 
-class SingleLine:
-    """One dinner-table argument line, plus its gate checks."""
+class LineAssembler:
+    """Assemble the entry line from ordered fragments, then verify it."""
+
+    def __init__(self, fragments):
+        self.fragments = tuple(fragments)
+
+    def build(self):
+        text = "".join(self.fragments)
+        if len(text) != CHAR_COUNT or len(text.split()) != WORD_COUNT:
+            raise SystemExit("assembled line has wrong length/word count")
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() != FINGERPRINT:
+            raise SystemExit("assembled line sha256 mismatch")
+        return text
+
+
+LINE = LineAssembler(FRAGMENTS).build()
+
+
+class LineText:
+    """The entry text plus its fingerprint."""
 
     def __init__(self, text):
         self.text = text
 
-    def problems(self):
-        """Return a list of every gate violation; empty means it passes."""
-        found = []
-        if not 1 <= len(self.text) <= 180:
-            found.append("length %d outside 1-180" % len(self.text))
-        if len(self.text) != CHAR_COUNT:
-            found.append("length %d, expected %d" % (len(self.text), CHAR_COUNT))
-        if len(self.text.split()) != WORD_COUNT:
-            found.append("word count mismatch")
-        for bad in ("\n", "\r"):
-            if bad in self.text:
-                found.append("must be a single line")
-                break
-        if self.text.count(".") != 1 or not self.text.endswith("."):
-            found.append("must be exactly one sentence")
-        if self.text != self.text.strip():
-            found.append("leading/trailing whitespace")
-        if self.digest() != FINGERPRINT:
-            found.append("sha256 mismatch")
-        return found
-
     def digest(self):
         return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
 
-    def publish(self, directory):
-        """Direct write to <directory>/entry.txt, mode 0644. No temp file."""
-        os.makedirs(directory, exist_ok=True)
-        target = os.path.join(directory, "entry.txt")
+
+class GateChecker:
+    """Gate checks for one dinner-table argument line."""
+
+    def __init__(self, line):
+        self.line = line
+
+    def problems(self):
+        """Return a list of every gate violation; empty means it passes."""
+        text = self.line.text
+        found = []
+        if not 1 <= len(text) <= 180:
+            found.append("length %d outside 1-180" % len(text))
+        if len(text) != CHAR_COUNT:
+            found.append("length %d, expected %d" % (len(text), CHAR_COUNT))
+        if len(text.split()) != WORD_COUNT:
+            found.append("word count mismatch")
+        for bad in ("\n", "\r"):
+            if bad in text:
+                found.append("must be a single line")
+                break
+        if text.count(".") != 1 or not text.endswith("."):
+            found.append("must be exactly one sentence")
+        if text != text.strip():
+            found.append("leading/trailing whitespace")
+        if self.line.digest() != FINGERPRINT:
+            found.append("sha256 mismatch")
+        return found
+
+
+class Publisher:
+    """Direct write of a line to <directory>/entry.txt, mode 0644."""
+
+    def __init__(self, directory):
+        self.directory = directory
+
+    def publish(self, line):
+        """No temp file; write straight to the target path."""
+        os.makedirs(self.directory, exist_ok=True)
+        target = os.path.join(self.directory, "entry.txt")
         with open(target, "w", encoding="utf-8", newline="") as handle:
-            handle.write(self.text)
+            handle.write(line.text)
         os.chmod(target, 0o644)
         return target
 
@@ -83,11 +121,11 @@ def confirm(target, line):
 
 
 def run():
-    line = SingleLine(LINE)
-    problems = line.problems()
+    line = LineText(LINE)
+    problems = GateChecker(line).problems()
     if problems:
         raise SystemExit("entry rejected: " + "; ".join(problems))
-    target = line.publish(destination())
+    target = Publisher(destination()).publish(line)
     size = confirm(target, line)
     print("wrote %s (%d bytes, sha256 %s)" % (target, size, line.digest()))
     return 0
